@@ -1,0 +1,61 @@
+name: Build 3DS test program
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show what the build image contains
+        run: |
+          ls /opt/devkitpro || true
+          ls /opt/devkitpro/libctru || true
+          which arm-none-eabi-gcc 3dsxtool || true
+
+      - name: Write the makefile
+        run: |
+          cat > 3ds/Makefile <<'MK'
+          .RECIPEPREFIX := >
+          DEVKITPRO ?= /opt/devkitpro
+          CTRULIB   ?= $(DEVKITPRO)/libctru
+          PATH      := $(DEVKITPRO)/devkitARM/bin:$(DEVKITPRO)/tools/bin:$(PATH)
+          export PATH
+          CC     := arm-none-eabi-gcc
+          TARGET := ds3ds
+          ARCH   := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
+          CFLAGS := -g -Wall -O2 -std=gnu11 -mword-relocations -ffunction-sections $(ARCH) -I$(CTRULIB)/include -D__3DS__
+          LDFLAGS := -specs=3dsx.specs -g $(ARCH) -L$(CTRULIB)/lib
+          CFILES := $(wildcard source/*.c)
+          OFILES := $(CFILES:source/%.c=build/%.o)
+          all: $(TARGET).3dsx
+          build/%.o: source/%.c
+          > @mkdir -p build
+          > $(CC) $(CFLAGS) -c $< -o $@
+          $(TARGET).elf: $(OFILES)
+          > $(CC) $(LDFLAGS) $(OFILES) -lctru -lm -o $@
+          $(TARGET).3dsx: $(TARGET).elf
+          > 3dsxtool $< $@
+          MK
+          sed -i 's/^          //' 3ds/Makefile
+          cat 3ds/Makefile
+
+      - name: Build
+        working-directory: 3ds
+        run: make
+
+      - name: Collect result
+        run: |
+          mkdir -p out
+          cp 3ds/ds3ds.3dsx out/ds3ds.3dsx
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ds3ds-test-3dsx
+          path: out/ds3ds.3dsx
